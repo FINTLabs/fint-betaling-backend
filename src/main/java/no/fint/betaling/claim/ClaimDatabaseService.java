@@ -77,9 +77,7 @@ public class ClaimDatabaseService {
                 statuses);
 
         return Flux.fromIterable(byDateAndSchoolAndStatus)
-                .flatMap(claim -> userRepository.getNameFromEmplId(claim.getCreatedByEmployeeNumber())
-                        .onErrorReturn(claim.getCreatedByEmployeeNumber())
-                        .map(name -> new ClaimDto(claim, name)))
+                .flatMap(this::toClaimDto)
                 .collectList();
     }
 
@@ -88,9 +86,17 @@ public class ClaimDatabaseService {
     }
 
     public Mono<ClaimDto> getClaimByOrderNumber(long orderNumber) {
-        Claim claim = claimRepository.get(orderNumber);
-        return userRepository.getNameFromEmplId(claim.getCreatedByEmployeeNumber())
-                .onErrorReturn(claim.getCreatedByEmployeeNumber())
+        return toClaimDto(claimRepository.get(orderNumber));
+    }
+
+    private Mono<ClaimDto> toClaimDto(Claim claim) {
+        String employeeNumber = claim.getCreatedByEmployeeNumber();
+        if (StringUtils.isNotBlank(claim.getCreatedByEmployeeName()) || StringUtils.isBlank(employeeNumber)) {
+            return Mono.just(new ClaimDto(claim));
+        }
+
+        return userRepository.getNameFromEmplId(employeeNumber)
+                .onErrorReturn(employeeNumber)
                 .map(name -> new ClaimDto(claim, name));
     }
 

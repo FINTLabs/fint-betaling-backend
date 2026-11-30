@@ -47,6 +47,8 @@ public class Claim {
 
     private String createdByEmployeeNumber;
 
+    private String createdByEmployeeName;
+
     @ManyToOne()
     @JoinColumn(name = "organisationNumber")
     private Organisation organisationUnit;

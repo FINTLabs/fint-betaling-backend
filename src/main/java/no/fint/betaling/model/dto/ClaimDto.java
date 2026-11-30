@@ -5,6 +5,7 @@ import lombok.Setter;
 import no.fint.betaling.model.Claim;
 import no.fint.betaling.model.ClaimStatus;
 import no.fint.betaling.model.Organisation;
+import org.apache.commons.lang3.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -25,6 +26,7 @@ public class ClaimDto {
     private String requestedNumberOfDaysToPaymentDeadline;
     private String customerName;
     private String createdByEmployee;
+    private String createdByEmployeeName;
     private Organisation organisationUnit;
     private String principalCode;
     private String invoiceUri;
@@ -45,7 +47,8 @@ public class ClaimDto {
         this.requestedNumberOfDaysToPaymentDeadline =
                 claim.getRequestedNumberOfDaysToPaymentDeadline();
         this.customerName = claim.getCustomerName();
-        this.createdByEmployee = "";
+        this.createdByEmployeeName = claim.getCreatedByEmployeeName();
+        this.createdByEmployee = StringUtils.defaultIfBlank(createdByEmployeeName, "");
         this.organisationUnit = claim.getOrganisationUnit();
         this.principalCode = claim.getPrincipalCode();
         this.invoiceUri = claim.getInvoiceUri();
@@ -61,29 +64,8 @@ public class ClaimDto {
     }
 
     public ClaimDto(Claim claim, String createdByEmployee) {
-        this.orgId = claim.getOrgId();
-        this.orderNumber = claim.getOrderNumber();
-        this.createdDate = claim.getCreatedDate();
-        this.invoiceDate = claim.getInvoiceDate();
-        this.paymentDueDate = claim.getPaymentDueDate();
-        this.amountDue = claim.getAmountDue();
-        this.originalAmountDue = claim.getOriginalAmountDue();
-        this.requestedNumberOfDaysToPaymentDeadline =
-                claim.getRequestedNumberOfDaysToPaymentDeadline();
-        this.customerName = claim.getCustomerName();
+        this(claim);
         this.createdByEmployee = createdByEmployee;
-        this.organisationUnit = claim.getOrganisationUnit();
-        this.principalCode = claim.getPrincipalCode();
-        this.invoiceUri = claim.getInvoiceUri();
-        this.claimStatus = claim.getClaimStatus();
-        this.statusMessage = claim.getStatusMessage();
-        this.timestamp = claim.getTimestamp();
-        this.invoiceNumbers = claim.getInvoiceNumbers();
-
-        this.orderItems = claim.getOrderItems()
-                .stream()
-                .map(OrderItemDto::new)
-                .toList();
     }
 
 }
