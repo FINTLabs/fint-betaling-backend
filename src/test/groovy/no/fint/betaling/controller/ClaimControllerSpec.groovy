@@ -1,6 +1,7 @@
 package no.fint.betaling.controller
 
 import no.fint.betaling.claim.ClaimController
+import no.fint.betaling.claim.ClaimBatchService
 import no.fint.betaling.claim.ClaimDatabaseService
 import no.fint.betaling.claim.ClaimRestService
 import no.fint.betaling.claim.ClaimRestStatusService
@@ -32,8 +33,10 @@ class ClaimControllerSpec extends Specification {
     @SpringBean
     private ClaimRestStatusService claimRestStatusService = Mock(ClaimRestStatusService.class)
 
+    private ClaimBatchService claimBatchService = Mock()
+
     void setup() {
-        controller = new ClaimController(claimDatabaseService, claimRestService, scheduleService, claimRestStatusService)
+        controller = new ClaimController(claimDatabaseService, claimRestService, scheduleService, claimRestStatusService, claimBatchService)
     }
 
     def "Get all payments"() {
@@ -87,13 +90,16 @@ class ClaimControllerSpec extends Specification {
     }
 
     def "Send invoices given valid org id sends invoices"() {
+        given:
+        def batchId = UUID.randomUUID()
+
         when:
-        def response = controller.sendClaims(['123', '654'])
+        def response = controller.sendClaims([123L, 654L]).block()
 
         then:
-        1 * claimRestService.sendClaims(["123", "654"] as List)
+        1 * claimBatchService.start([123L, 654L]) >> Mono.just(batchId)
         response.statusCode == HttpStatus.CREATED
-
+        response.headers.getFirst('batchid') == batchId.toString()
     }
 
     def "Get a total count of invoices based on status and on number of days since created"() {

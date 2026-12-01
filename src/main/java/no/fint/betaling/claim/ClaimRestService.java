@@ -70,10 +70,14 @@ public class ClaimRestService {
     }
 
     public Mono<Claim> sendClaim(Claim claim) {
-        return sendLimiter.limit(() -> doSendClaim(claim));
+        return sendClaim(claim, () -> {});
     }
 
-    private Mono<Claim> doSendClaim(Claim claim) {
+    Mono<Claim> sendClaim(Claim claim, Runnable onSent) {
+        return sendLimiter.limit(() -> doSendClaim(claim, onSent));
+    }
+
+    private Mono<Claim> doSendClaim(Claim claim, Runnable onSent) {
         return Mono.defer(() -> {
             FakturagrunnlagResource invoice = invoiceFactory.createInvoice(claim);
             return restUtil.post(invoiceEndpoint, invoice, FakturagrunnlagResource.class)
@@ -87,6 +91,7 @@ public class ClaimRestService {
                         claim.setStatusMessage(null);
                         log.info("Claim {} sent, location: {}", claim.getOrderNumber(), claim.getInvoiceUri());
                         claimRepository.save(claim);
+                        onSent.run();
                         return claimRestStatusService.processRequest(claim);
                     });
         }).onErrorResume(ex -> {
