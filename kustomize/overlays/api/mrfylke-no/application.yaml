@@ -6,7 +6,7 @@ metadata:
 spec:
   port: 8080
   orgId: mrfylke.no
-  image: ghcr.io/fintlabs/fint-betaling-backend:latest
+  image: ghcr.io/fintlabs/fint-betaling-backend:sha-d4b27f8
   imagePullPolicy: Always
   env:
     - name: fint.betaling.org-id

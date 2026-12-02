@@ -6,9 +6,11 @@ metadata:
 spec:
   port: 8080
   orgId: afk.no
-  image: ghcr.io/fintlabs/fint-betaling-backend:latest
+  image: ghcr.io/fintlabs/fint-betaling-backend:sha-d4b27f8
   imagePullPolicy: Always
   env:
+    - name: JDK_JAVA_OPTIONS
+      value: -XX:-UseBASE64Intrinsics
     - name: fint.betaling.org-id
       value: afk.no
     - name: fint.betaling.default-org-id
