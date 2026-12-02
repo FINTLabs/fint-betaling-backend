@@ -70,6 +70,30 @@ results, and retain existing data on a failed refresh. Failed cold loads wait at
 least 30 seconds before another request triggers a retry; scheduled refreshes can
 retry immediately.
 
+### Sending claims
+
+`POST /api/claim/send` takes an array of claim order numbers. It returns `201 Created`
+with the batch ID in the `batchid` response header and an empty body while sending
+continues in the background.
+
+Poll `GET /api/claim/send/{batchId}/status` with that ID to get a response like this.
+
+```json
+{
+  "status": "RUNNING",
+  "total": 50,
+  "in progress": 18,
+  "completed": 14,
+  "failed": 2
+}
+```
+
+`total` counts eligible claims included in this batch. Queued claims count toward
+`total`. Claims count as `in progress` once `SENT` and as `completed` once `ACCEPTED`.
+The batch becomes `COMPLETED` once every claim has been accepted or failed.
+Batch status lives in the backend instance's memory. Completed batches expire after
+two hours, and an unknown or expired batch ID returns `404 Not Found`.
+
 ### Invoice status
 
 | Status       | Icon                     | Description                                                      |

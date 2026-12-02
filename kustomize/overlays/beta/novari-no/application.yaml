@@ -7,7 +7,7 @@ spec:
   replicas: 1
   port: 8080
   orgId: novari.no
-  image: ghcr.io/fintlabs/fint-betaling-backend:sha-df2ec10
+  image: ghcr.io/fintlabs/fint-betaling-backend:sha-d4b27f8
   imagePullPolicy: Always
   env:
     - name: JDK_JAVA_OPTIONS
