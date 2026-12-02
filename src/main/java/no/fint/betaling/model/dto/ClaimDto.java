@@ -25,7 +25,6 @@ public class ClaimDto {
     private Long originalAmountDue;
     private String requestedNumberOfDaysToPaymentDeadline;
     private String customerName;
-    private String createdByEmployee;
     private String createdByEmployeeName;
     private Organisation organisationUnit;
     private String principalCode;
@@ -48,7 +47,6 @@ public class ClaimDto {
                 claim.getRequestedNumberOfDaysToPaymentDeadline();
         this.customerName = claim.getCustomerName();
         this.createdByEmployeeName = claim.getCreatedByEmployeeName();
-        this.createdByEmployee = StringUtils.defaultIfBlank(createdByEmployeeName, "");
         this.organisationUnit = claim.getOrganisationUnit();
         this.principalCode = claim.getPrincipalCode();
         this.invoiceUri = claim.getInvoiceUri();
@@ -61,11 +59,6 @@ public class ClaimDto {
                 .stream()
                 .map(OrderItemDto::new)
                 .toList();
-    }
-
-    public ClaimDto(Claim claim, String createdByEmployee) {
-        this(claim);
-        this.createdByEmployee = createdByEmployee;
     }
 
 }

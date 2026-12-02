@@ -73,7 +73,6 @@ class BetalingObjectFactory {
                 requestedNumberOfDaysToPaymentDeadline: order.requestedNumberOfDaysToPaymentDeadline,
                 customerId: String,
                 customerName: 'Ola Testesen',
-                createdByEmployeeNumber: newUser().getEmployeeNumber(),
                 organisationUnit: newOrganisationUnit(),
                 principalCode: newPrincipal().getCode(),
                 principalUri: newPrincipal().getUri(),

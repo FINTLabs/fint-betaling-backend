@@ -137,9 +137,7 @@ class ClaimDatabaseServiceSpec extends Specification {
 
         then:
         1 * claimRepository.get(12L) >> claim
-        1 * userRepository.getNameFromEmplId(_) >> Mono.just("Test Name")
         result.orderNumber == 12345L
-        result.createdByEmployee == 'Test Name'
     }
 
     def "Get claim by order number uses the stored creator name"() {
@@ -154,6 +152,5 @@ class ClaimDatabaseServiceSpec extends Specification {
         1 * claimRepository.get(12345L) >> claim
         0 * userRepository._
         result.createdByEmployeeName == 'Frank Testesen'
-        result.createdByEmployee == 'Frank Testesen'
     }
 }

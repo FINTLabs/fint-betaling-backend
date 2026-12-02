@@ -69,7 +69,7 @@ public class ClaimController {
                                                              @RequestParam(required = false) String[] status) {
 
         return claimDatabaseService.getClaimsDtoByPeriodAndOrganisationnumberAndStatus(
-                toDatePeriod(periodSelection), schoolSelection, toClaimStatus(status))
+                        toDatePeriod(periodSelection), schoolSelection, toClaimStatus(status))
                 .map(claims -> {
                     claimRestStatusService.setStatusMessages(claims);
                     return ResponseEntity.ok(claims);

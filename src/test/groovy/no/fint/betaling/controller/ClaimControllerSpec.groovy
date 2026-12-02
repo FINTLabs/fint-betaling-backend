@@ -119,7 +119,7 @@ class ClaimControllerSpec extends Specification {
         Claim claim = new Claim()
         claim.setOrderNumber(orderNumber)
         claim.setOrderItems(List.of(new OrderItem()))
-        def claimDto = new ClaimDto(claim, "test")
+        def claimDto = new ClaimDto(claim)
         return claimDto
     }
 }

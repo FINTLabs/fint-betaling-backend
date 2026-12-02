@@ -97,7 +97,7 @@ public class ClaimDatabaseService {
 
         return userRepository.getNameFromEmplId(employeeNumber)
                 .onErrorReturn(employeeNumber)
-                .map(name -> new ClaimDto(claim, name));
+                .map(name -> new ClaimDto(claim));
     }
 
     public List<Claim> getClaimsByCustomerName(String name) {
@@ -116,7 +116,6 @@ public class ClaimDatabaseService {
         calendar.clear(Calendar.MINUTE);
         calendar.clear(Calendar.SECOND);
         calendar.clear(Calendar.MILLISECOND);
-
         switch (period) {
             case ALL:
                 break;
@@ -130,7 +129,6 @@ public class ClaimDatabaseService {
                 calendar.set(Calendar.DAY_OF_YEAR, 1);
                 break;
         }
-
         return period == ClaimsDatePeriod.ALL ? null : LocalDateTime.ofInstant(calendar.toInstant(), ZoneId.systemDefault());
     }
 }
