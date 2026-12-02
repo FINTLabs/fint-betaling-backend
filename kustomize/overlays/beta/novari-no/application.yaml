@@ -10,11 +10,10 @@ spec:
   image: ghcr.io/fintlabs/fint-betaling-backend:sha-d4b27f8
   imagePullPolicy: Always
   env:
+    # Java4Shell (CVE-2026-114938): turn off the Base64 intrinsic until the JDK has a fix.
     - name: JDK_JAVA_OPTIONS
       value: -XX:-UseBASE64Intrinsics
     - name: fint.betaling.org-id
-      value: vigo.no
-    - name: fint.betaling.default-org-id
       value: vigo.no
     - name: JAVA_TOOL_OPTIONS
       value: '-XX:+ExitOnOutOfMemoryError -Xmx4250M'
