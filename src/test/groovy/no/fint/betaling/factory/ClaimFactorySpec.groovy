@@ -30,6 +30,7 @@ class ClaimFactorySpec extends Specification {
         claims.get(0).requestedNumberOfDaysToPaymentDeadline == '7'
         claims.get(0).customerName == 'Ola Testesen'
         claims.get(0).createdByEmployeeNumber == '2001'
+        claims.get(0).createdByEmployeeName == 'Frank Testesen'
         claims.get(0).organisationUnit.name == 'HVS'
         claims.get(0).principalCode == 'tt0093780'
         claims.get(0).orderItems.get(0).description == 'Monkeyballs'

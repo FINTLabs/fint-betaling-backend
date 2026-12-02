@@ -3,6 +3,7 @@ package no.fint.betaling.claim;
 import lombok.extern.slf4j.Slf4j;
 import no.fint.betaling.common.util.FintClient;
 import no.fint.betaling.common.util.RestUtil;
+import no.fint.betaling.common.util.ReactiveConcurrencyLimiter;
 import no.fint.betaling.model.Claim;
 import no.fint.betaling.model.ClaimStatus;
 import no.fint.betaling.model.ClaimsDatePeriod;
@@ -11,7 +12,6 @@ import no.novari.fint.model.resource.okonomi.faktura.FakturagrunnlagResource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -36,55 +36,76 @@ public class ClaimRestService {
     @Value("${fint.betaling.endpoints.invoice:/okonomi/faktura/fakturagrunnlag}")
     private String invoiceEndpoint;
 
-    @Value("${fint.betaling.claim-send-max-concurrency:10}")
-    private int claimSendMaxConcurrency = 10;
+    private final int claimSendMaxConcurrency;
+    private final int claimUpdateMaxConcurrency;
+    private final ReactiveConcurrencyLimiter sendLimiter;
+    private final ReactiveConcurrencyLimiter updateLimiter;
 
-    public ClaimRestService(RestUtil restUtil, FintClient fintClient, InvoiceFactory invoiceFactory, ClaimRepository claimRepository, ClaimDatabaseService claimDatabaseService, ClaimRestStatusService claimRestStatusService) {
+    public ClaimRestService(RestUtil restUtil, FintClient fintClient, InvoiceFactory invoiceFactory, ClaimRepository claimRepository, ClaimDatabaseService claimDatabaseService, ClaimRestStatusService claimRestStatusService,
+                            @Value("${fint.betaling.claim-send-max-concurrency:50}") int claimSendMaxConcurrency,
+                            @Value("${fint.betaling.claim-update-max-concurrency:20}") int claimUpdateMaxConcurrency) {
         this.restUtil = restUtil;
         this.fintClient = fintClient;
         this.invoiceFactory = invoiceFactory;
         this.claimRepository = claimRepository;
         this.claimDatabaseService = claimDatabaseService;
         this.claimRestStatusService = claimRestStatusService;
+        this.claimSendMaxConcurrency = claimSendMaxConcurrency;
+        this.claimUpdateMaxConcurrency = claimUpdateMaxConcurrency;
+        this.sendLimiter = new ReactiveConcurrencyLimiter(claimSendMaxConcurrency);
+        this.updateLimiter = new ReactiveConcurrencyLimiter(claimUpdateMaxConcurrency);
     }
 
     public Flux<Claim> sendClaims(List<Long> orderNumbers) {
         return Flux.fromIterable(claimDatabaseService.getUnsentClaims())
                 .filter(claim -> orderNumbers.contains(claim.getOrderNumber()))
+                // Keep each slot until status polling has saved acceptance or failure.
                 .flatMap(this::sendClaim, claimSendMaxConcurrency)
                 .onErrorResume(throwable -> {
                     log.error("Error occurred while sending claims", throwable);
                     return Flux.error(throwable);
-                });
+                })
+                // Keep an initiated send running if the HTTP client disconnects while waiting for acceptance.
+                .cache();
     }
 
     public Mono<Claim> sendClaim(Claim claim) {
-        FakturagrunnlagResource invoice = invoiceFactory.createInvoice(claim);
+        return sendClaim(claim, () -> {});
+    }
 
-        return restUtil.post(invoiceEndpoint, invoice, FakturagrunnlagResource.class)
-                .doOnNext(httpHeaders -> {
-                    if (httpHeaders.getLocation() != null) {
+    Mono<Claim> sendClaim(Claim claim, Runnable onSent) {
+        return sendLimiter.limit(() -> doSendClaim(claim, onSent));
+    }
+
+    private Mono<Claim> doSendClaim(Claim claim, Runnable onSent) {
+        return Mono.defer(() -> {
+            FakturagrunnlagResource invoice = invoiceFactory.createInvoice(claim);
+            return restUtil.post(invoiceEndpoint, invoice, FakturagrunnlagResource.class)
+                    .switchIfEmpty(Mono.error(new IllegalStateException("POST returned no response headers")))
+                    .flatMap(httpHeaders -> {
+                        if (httpHeaders.getLocation() == null) {
+                            return Mono.error(new IllegalStateException("Successful POST to FINT without a Location header"));
+                        }
                         claim.setInvoiceUri(httpHeaders.getLocation().toString());
-                    } else {
-                        log.error("Successfull POST to FINT, but no location header in response");
-                    }
-
-                    claim.setClaimStatus(ClaimStatus.SENT);
-                    claim.setStatusMessage(null);
-                    log.info("Claim {} sent, location: {}", claim.getOrderNumber(), claim.getInvoiceUri());
-                    claimRepository.save(claim);
-                })
-                .doOnError(WebClientResponseException.class, ex -> {
-                    claim.setClaimStatus(ClaimStatus.SEND_ERROR);
-                    claim.setStatusMessage(ex.getMessage());
-                    log.error("Error sending claim {}: {}", claim.getOrderNumber(), ex.getStatusCode());
-                    claimRepository.save(claim);
-                })
-                .doOnSuccess(httpHeaders -> claimRestStatusService.processRequest(claim))
-                .thenReturn(claim);
+                        claim.setClaimStatus(ClaimStatus.SENT);
+                        claim.setStatusMessage(null);
+                        log.info("Claim {} sent, location: {}", claim.getOrderNumber(), claim.getInvoiceUri());
+                        claimRepository.save(claim);
+                        onSent.run();
+                        return claimRestStatusService.processRequest(claim);
+                    });
+        }).onErrorResume(ex -> {
+            claim.setClaimStatus(ClaimStatus.SEND_ERROR);
+            claim.setStatusMessage(StringUtils.hasText(ex.getMessage()) ? ex.getMessage() : ex.getClass().getSimpleName());
+            log.error("Error sending claim {}", claim.getOrderNumber(), ex);
+            claimRepository.save(claim);
+            return Mono.just(claim);
+        });
     }
 
     public void updateClaimsByStatusAndAge(ClaimStatus status, Duration maxAge) {
+        if (status == ClaimStatus.PAID) return;
+
         List<Claim> claims = claimDatabaseService.getClaimsByStatus(status)
                 .stream()
                 .filter(claim -> maxAge == null || isNewerThan(claim, maxAge))
@@ -92,111 +113,70 @@ public class ClaimRestService {
 
         log.info("Updating status for {} claims with status {} and max age {} days", claims.size(), status, maxAge.toDays());
         Flux.fromIterable(claims)
-                .flatMap(this::updateClaimStatus)
+                .flatMap(this::updateClaimStatus, claimUpdateMaxConcurrency)
                 .doOnError(error -> log.error("Failed to update claim status", error))
                 .doOnComplete(() -> log.info("Completed updating claims - triggered by schedule"))
                 .subscribe();
     }
-
-    public void updateClaimsOlderThanOneHour(ClaimStatus currentStatus) {
-        LocalDateTime threshold = LocalDateTime.now().minusHours(1);
-        List<Claim> claims = claimDatabaseService.getClaimsByStatus(currentStatus)
-                .stream()
-                .filter(c -> c.getCreatedDate() != null && c.getCreatedDate().isBefore(threshold))
-                .toList();
-
-        log.info("Updating status for {} claims created before {} (older than 1h), from {} to {}",
-                claims.size(), threshold, currentStatus, ClaimStatus.SEND_ERROR);
-
-        Flux.fromIterable(claims)
-                .flatMap(claim -> {
-                    claim.setClaimStatus(ClaimStatus.SEND_ERROR);
-                    return updateClaimStatus(claim);
-                })
-                .doOnError(error -> log.error("Failed to update claim status", error))
-                .doOnComplete(() -> log.info("Completed updating claims - triggered by schedule"))
-                .subscribe();
-    }
-
     public Flux<Claim> updateClaimsForPeriodAndOrganisation(ClaimsDatePeriod period, String organisationNumber, ClaimStatus[] statuses) {
         List<Claim> claims = claimDatabaseService
                 .getClaimsByPeriodAndOrganisationnumberAndStatus(period, organisationNumber, statuses)
                 .stream()
                 .filter(claim -> claim.getClaimStatus() == ClaimStatus.ACCEPTED ||
                         claim.getClaimStatus() == ClaimStatus.ISSUED ||
-                        claim.getClaimStatus() == ClaimStatus.PAID ||
                         claim.getClaimStatus() == ClaimStatus.CREDITED ||
                         claim.getClaimStatus() == ClaimStatus.UPDATE_ERROR)
                 .toList();
         log.info("Start updating status for {} claims", claims.size());
 
         return Flux.fromIterable(claims)
-                .flatMap(this::updateClaimStatus)
+                .flatMap(this::updateClaimStatus, claimUpdateMaxConcurrency)
                 .doOnError(error -> log.error("Failed to update claim status", error))
                 .doOnComplete(() -> log.info("Completed updating claims - triggered by user"));
     }
 
     public Mono<Claim> updateClaimStatus(Claim claim) {
+        return updateLimiter.limit(() -> doUpdateClaimStatus(claim));
+    }
+
+    private Mono<Claim> doUpdateClaimStatus(Claim claim) {
+        if (claim.getClaimStatus() == ClaimStatus.PAID) return Mono.empty();
 
         if (!StringUtils.hasText(claim.getInvoiceUri())) {
             log.warn("Claim {} has no invoice URI", claim.getOrderNumber());
             return Mono.empty();
         }
 
-        return restUtil.get(FakturagrunnlagResource.class, claim.getInvoiceUri())
-                .flatMap(this::updateClaimStatusAndDates)
-                .onErrorResume(WebClientResponseException.class, e -> {
-                    claim.setClaimStatus(ClaimStatus.UPDATE_ERROR);
-                    claim.setStatusMessage(e.getMessage());
-                    log.error(
-                            "Error updating claim {}: [{}] {}",
-                            claim.getOrderNumber(),
-                            e.getStatusCode(),
-                            e.getMessage()
-                    );
-                    return Mono.empty();
+        return restUtil.getLive(FakturagrunnlagResource.class, claim.getInvoiceUri())
+                .flatMap(invoice -> {
+                    fintClient.getSelfLink(invoice).ifPresent(claim::setInvoiceUri);
+                    return fintClient.getFaktura(invoice)
+                            .map(invoices -> updateClaimStatusAndDates(claim, invoices));
                 })
                 .onErrorResume(e -> {
-                    if (e instanceof NullPointerException) {
-                        log.warn(
-                                "Error updating claim {} [{}]: {}",
-                                claim.getOrderNumber(),
-                                claim.getClaimStatus(),
-                                e.getClass().getSimpleName()
-                        );
-                    } else {
-                        log.error(
-                                "Error updating claim {} [{}]",
-                                claim.getOrderNumber(),
-                                claim.getClaimStatus(),
-                                e
-                        );
-                    }
-
+                    log.error("Error updating claim {} [{}]", claim.getOrderNumber(), claim.getClaimStatus(), e);
+                    claim.setClaimStatus(ClaimStatus.UPDATE_ERROR);
+                    claim.setStatusMessage(StringUtils.hasText(e.getMessage())
+                            ? e.getMessage() : e.getClass().getSimpleName());
+                    claimRepository.save(claim);
                     return Mono.empty();
                 });
     }
 
-    private Mono<Claim> updateClaimStatusAndDates(FakturagrunnlagResource invoice) {
-        Claim claim = claimRepository.get(Long.parseLong(invoice.getOrdrenummer().getIdentifikatorverdi()));
-        fintClient.getSelfLink(invoice).ifPresent(claim::setInvoiceUri);
+    private Claim updateClaimStatusAndDates(Claim claim, List<FakturaResource> fakturaList) {
+        log.debug("Claim {} has {} invoices", claim.getOrderNumber(), fakturaList.size());
 
-        return fintClient.getFaktura(invoice)
-                .flatMap(fakturaList -> {
-                    log.debug("Claim {} has {} invoices", claim.getOrderNumber(), fakturaList.size());
+        boolean hasStatusChanged = updateClaimStatus(fakturaList, claim);
+        boolean hasDateChanged = updateClaimDate(claim, fakturaList);
 
-                    boolean hasStatusChanged = updateClaimStatus(fakturaList, claim);
-                    boolean hasDateChanged = updateClaimDate(claim, fakturaList);
+        if (hasStatusChanged || hasDateChanged) {
+            claimRepository.save(claim);
+            log.info("Claim {} updated", claim.getOrderNumber());
+        } else {
+            log.debug("Claim {} has no update", claim.getOrderNumber());
+        }
 
-                    if (hasStatusChanged || hasDateChanged) {
-                        claimRepository.save(claim);
-                        log.info("Claim {} updated", claim.getOrderNumber());
-                    } else {
-                        log.debug("Claim {} has no update", claim.getOrderNumber());
-                    }
-
-                    return Mono.just(claim);
-                });
+        return claim;
     }
 
     private boolean updateClaimDate(Claim claim, List<FakturaResource> fakturaList) {

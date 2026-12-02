@@ -1,0 +1,65 @@
+apiVersion: fintlabs.no/v1alpha1
+kind: Application
+metadata:
+  name: fint-betaling-backend
+  namespace: novari-no
+spec:
+  replicas: 1
+  port: 8080
+  orgId: novari.no
+  image: ghcr.io/fintlabs/fint-betaling-backend:sha-d4b27f8
+  imagePullPolicy: Always
+  env:
+    # Java4Shell (CVE-2026-114938): turn off the Base64 intrinsic until the JDK has a fix.
+    - name: JDK_JAVA_OPTIONS
+      value: -XX:-UseBASE64Intrinsics
+    - name: fint.betaling.org-id
+      value: vigo.no
+    - name: JAVA_TOOL_OPTIONS
+      value: '-XX:+ExitOnOutOfMemoryError -Xmx4250M'
+    - name: fint.betaling.invoice-update-rate
+      value: '300000'
+    - name: fint.betaling.principal-matching-strategy
+      value: 'default'
+    - name: fint.client.enabled
+      value: 'true'
+    - name: fint.client.base-url
+      value: 'https://beta.felleskomponent.no'
+    - name: fint.betaling.client-name
+      value: 'FINT-Betaling'
+    - name: fint.betaling.default-org-id
+      value: 'vigo.no'
+    - name: fint.betaling.default-school-org-id
+      value: novari.no
+    - name: fint.betaling.date-range
+      value: '7, 14, 30'
+    - name: fint.betaling.invoice-update-cron
+      value: '0 0 0 31 2 ?'
+    - name: fint.betaling.endpoints.environment
+      value: 'beta'
+    - name: logging.level.root
+      value: 'INFO'
+    - name: fint.betaling.demo
+      value: "true"
+    - name: fint.betaling.demo-user-employee-id
+      value: "132323232323"
+  envFrom:
+    - secretRef:
+        name: fint-betaling-backend
+  database:
+    database: fint-core
+  url:
+    hostname: betaling-demo.felleskomponent.no
+    basePath: /novari/api
+  ingress:
+    enabled: true
+    middlewares:
+      - fint-betaling-auth-forward-sso
+  resources:
+    limits:
+      memory: "5Gi"
+      cpu: "2"
+    requests:
+      memory: "5Gi"
+      cpu: "2"
+  restartPolicy: Always

@@ -5,17 +5,18 @@ import no.fint.betaling.model.Claim;
 import no.fint.betaling.model.ClaimStatus;
 import no.fint.betaling.model.ClaimsDatePeriod;
 import no.fint.betaling.model.Order;
+import no.fint.betaling.model.dto.ClaimBatchStatus;
 import no.fint.betaling.model.dto.ClaimDto;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @RestController
@@ -29,12 +30,15 @@ public class ClaimController {
     private final ScheduleService scheduleService;
 
     private final ClaimRestStatusService claimRestStatusService;
+    private final ClaimBatchService claimBatchService;
 
-    public ClaimController(ClaimDatabaseService claimDatabaseService, ClaimRestService claimRestService, ScheduleService scheduleService, ClaimRestStatusService claimRestStatusService) {
+    public ClaimController(ClaimDatabaseService claimDatabaseService, ClaimRestService claimRestService, ScheduleService scheduleService,
+                           ClaimRestStatusService claimRestStatusService, ClaimBatchService claimBatchService) {
         this.claimDatabaseService = claimDatabaseService;
         this.claimRestService = claimRestService;
         this.scheduleService = scheduleService;
         this.claimRestStatusService = claimRestStatusService;
+        this.claimBatchService = claimBatchService;
     }
 
     @PostMapping
@@ -44,25 +48,19 @@ public class ClaimController {
     }
 
     @PostMapping("/send")
-    public ResponseEntity<Flux<Claim>> sendClaims(@RequestBody List<Long> orderNumbers) {
+    public Mono<ResponseEntity<Void>> sendClaims(@RequestBody List<Long> orderNumbers) {
         log.info("Send claims for order number: {}", orderNumbers);
-        Flux<Claim> flux = claimRestService.sendClaims(orderNumbers);
+        return claimBatchService.start(orderNumbers)
+                .map(batchId -> ResponseEntity.status(HttpStatus.CREATED)
+                        .header("batchid", batchId.toString())
+                        .build());
+    }
 
-        // TODO: 02/05/2023 CT-688 Denne nullsjekken bør være undøvendig. Trolig årsak til at det ikke fungerer:
-        if (flux == null) {
-            log.warn("In sendClaims, flux is null");
-            flux = Flux.empty();
-        }
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(flux
-                        .doOnNext(claim -> log.info("Sent claim: orderNumber: {} Status: {} CreatedDate: {}", claim.getOrderNumber(), claim.getClaimStatus(), claim.getCreatedDate()))
-                        .switchIfEmpty(Flux.empty())
-                        .onErrorMap(throwable -> {
-                            log.error("Error occurred while sending claims", throwable);
-                            return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Error occurred while sending claims", throwable);
-                        })
-                );
+    @GetMapping("/send/{batchId}/status")
+    public Mono<ResponseEntity<ClaimBatchStatus>> getSendStatus(@PathVariable UUID batchId) {
+        return claimBatchService.getStatus(batchId)
+                .map(status -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(status))
+                .defaultIfEmpty(ResponseEntity.notFound().build());
     }
 
     @GetMapping
@@ -71,7 +69,7 @@ public class ClaimController {
                                                              @RequestParam(required = false) String[] status) {
 
         return claimDatabaseService.getClaimsDtoByPeriodAndOrganisationnumberAndStatus(
-                toDatePeriod(periodSelection), schoolSelection, toClaimStatus(status))
+                        toDatePeriod(periodSelection), schoolSelection, toClaimStatus(status))
                 .map(claims -> {
                     claimRestStatusService.setStatusMessages(claims);
                     return ResponseEntity.ok(claims);
