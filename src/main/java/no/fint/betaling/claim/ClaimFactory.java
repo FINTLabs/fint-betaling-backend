@@ -38,6 +38,7 @@ public class ClaimFactory {
         claim.setCustomerId(customer.getId());
         claim.setCustomerName(customer.getName());
         claim.setCreatedByEmployeeNumber(order.getCreatedBy().getEmployeeNumber());
+        claim.setCreatedByEmployeeName(order.getCreatedBy().getName());
         claim.setOrganisationUnit(order.getOrganisationUnit());
         claim.setPrincipalCode(order.getPrincipal().getCode());
         claim.setPrincipalUri(order.getPrincipal().getUri());

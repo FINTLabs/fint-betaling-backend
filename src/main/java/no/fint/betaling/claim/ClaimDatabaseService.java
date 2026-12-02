@@ -1,7 +1,6 @@
 package no.fint.betaling.claim;
 
 import lombok.extern.slf4j.Slf4j;
-import no.fint.betaling.common.util.FintClient;
 import no.fint.betaling.model.Claim;
 import no.fint.betaling.model.ClaimStatus;
 import no.fint.betaling.model.ClaimsDatePeriod;
@@ -10,7 +9,6 @@ import no.fint.betaling.model.dto.ClaimDto;
 import no.fint.betaling.user.UserRepository;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
-
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -79,9 +77,7 @@ public class ClaimDatabaseService {
                 statuses);
 
         return Flux.fromIterable(byDateAndSchoolAndStatus)
-                .flatMap(claim -> userRepository.getNameFromEmplId(claim.getCreatedByEmployeeNumber())
-                        .onErrorReturn(claim.getCreatedByEmployeeNumber())
-                        .map(name -> new ClaimDto(claim, name)))
+                .flatMap(this::toClaimDto)
                 .collectList();
     }
 
@@ -90,10 +86,18 @@ public class ClaimDatabaseService {
     }
 
     public Mono<ClaimDto> getClaimByOrderNumber(long orderNumber) {
-        Claim claim = claimRepository.get(orderNumber);
-        return userRepository.getNameFromEmplId(claim.getCreatedByEmployeeNumber())
-                .onErrorReturn(claim.getCreatedByEmployeeNumber())
-                .map(name -> new ClaimDto(claim, name));
+        return toClaimDto(claimRepository.get(orderNumber));
+    }
+
+    private Mono<ClaimDto> toClaimDto(Claim claim) {
+        String employeeNumber = claim.getCreatedByEmployeeNumber();
+        if (StringUtils.isNotBlank(claim.getCreatedByEmployeeName()) || StringUtils.isBlank(employeeNumber)) {
+            return Mono.just(new ClaimDto(claim));
+        }
+
+        return userRepository.getNameFromEmplId(employeeNumber)
+                .onErrorReturn(employeeNumber)
+                .map(name -> new ClaimDto(claim));
     }
 
     public List<Claim> getClaimsByCustomerName(String name) {
@@ -112,7 +116,6 @@ public class ClaimDatabaseService {
         calendar.clear(Calendar.MINUTE);
         calendar.clear(Calendar.SECOND);
         calendar.clear(Calendar.MILLISECOND);
-
         switch (period) {
             case ALL:
                 break;
@@ -126,7 +129,6 @@ public class ClaimDatabaseService {
                 calendar.set(Calendar.DAY_OF_YEAR, 1);
                 break;
         }
-
         return period == ClaimsDatePeriod.ALL ? null : LocalDateTime.ofInstant(calendar.toInstant(), ZoneId.systemDefault());
     }
 }

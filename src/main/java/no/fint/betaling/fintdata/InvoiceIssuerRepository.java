@@ -28,9 +28,9 @@ public class InvoiceIssuerRepository extends FintResourceRepository<Fakturautste
     }
 
     public Collection<Principal> getInvoiceIssuers() {
-        if (invoiceIssuers.isEmpty()) {
-            update();
-        }
+        boolean alreadyLoaded = !resources.isEmpty();
+        get();
+        if (alreadyLoaded) onResourcesUpdated();
         return Collections.unmodifiableCollection(invoiceIssuers);
     }
 
@@ -44,9 +44,7 @@ public class InvoiceIssuerRepository extends FintResourceRepository<Fakturautste
                 .map(Optional::get)
                 .collect(Collectors.toList());
 
-        if (!updatedList.isEmpty()) {
-            invoiceIssuers = updatedList;
-        }
+        invoiceIssuers = updatedList;
     }
 
     private Optional<Principal> createPrincipal(FakturautstederResource fakturautsteder) {
@@ -59,7 +57,14 @@ public class InvoiceIssuerRepository extends FintResourceRepository<Fakturautste
         principal.setLineitems(fakturautsteder.getVare()
                 .stream()
                 .map(Link::getHref)
-                .map(lineitemRepository::getLineItemByUri)
+                .map(href -> {
+                    var item = lineitemRepository.getLineItemByUri(href);
+                    if (item == null) {
+                        log.warn("Cannot resolve vare link {} for fakturautsteder {}", href,
+                                fakturautsteder.getSystemId().getIdentifikatorverdi());
+                    }
+                    return item;
+                })
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet()));
         fakturautsteder.getSelfLinks()

@@ -19,10 +19,12 @@ import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.client.WebClient
+import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import reactor.netty.http.client.HttpClient
 import reactor.netty.resources.ConnectionProvider
 import spock.lang.Specification
+import spock.util.concurrent.PollingConditions
 
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -57,9 +59,10 @@ class ClaimSendIntegrationSpec extends Specification {
             @Override
             MockResponse dispatch(RecordedRequest request) {
                 // Long enough for unconstrained fan-out to saturate the pool, but short enough
-                // for a concurrency limit of 10 to finish within the test client's timeout.
+                // for a concurrency limit of 50 to finish within the test client's timeout.
                 return new MockResponse()
                         .setResponseCode(201)
+                        .setHeader("Location", "/invoice/status/created")
                         .setHeadersDelay(500, TimeUnit.MILLISECONDS)
             }
         }
@@ -97,7 +100,7 @@ class ClaimSendIntegrationSpec extends Specification {
         def ready = new CountDownLatch(2)
         def start = new CountDownLatch(1)
 
-        when: 'both calls subscribe to their response Flux at the same time'
+        when: 'both calls start a batch at the same time'
         def first = executor.submit({ -> invokeSendEndpoint(firstOrderNumbers, ready, start) } as Callable<Map>)
         def second = executor.submit({ -> invokeSendEndpoint(secondOrderNumbers, ready, start) } as Callable<Map>)
         assert ready.await(5, TimeUnit.SECONDS)
@@ -107,6 +110,7 @@ class ClaimSendIntegrationSpec extends Specification {
                 first.get(20, TimeUnit.SECONDS),
                 second.get(20, TimeUnit.SECONDS)
         ]
+        outcomes.each { awaitBatch(webTestClient, it.batchId as String, CLAIMS_PER_REQUEST) }
 
         then: 'the upstream was saturated rather than failing before any HTTP connections were made'
         fintServer.requestCount >= MAX_CONNECTIONS
@@ -139,6 +143,7 @@ class ClaimSendIntegrationSpec extends Specification {
 
         when: 'one endpoint call would leave acquisitions pending without a concurrency limit'
         def outcome = invokeSendEndpoint(timeoutWebTestClient, orderNumbers)
+        awaitBatch(timeoutWebTestClient, outcome.batchId as String, CLAIMS_PER_REQUEST)
 
         then: 'the pool was saturated without overflowing its 200-entry pending queue'
         fintServer.requestCount >= MAX_CONNECTIONS
@@ -152,6 +157,74 @@ class ClaimSendIntegrationSpec extends Specification {
 
         and: 'the endpoint call should complete successfully'
         outcome.error == null && outcome.status?.is2xxSuccessful()
+    }
+
+    def 'POST and acceptance polling release HTTP connections even with a one-connection pool'() {
+        given:
+        def provider = ConnectionProvider.builder('single-connection-acceptance')
+                .maxConnections(1).pendingAcquireTimeout(Duration.ofMillis(250)).build()
+        connectionProviders.add(provider)
+        def client = createWebTestClient(provider, true)
+
+        when:
+        def outcome = invokeSendEndpoint(client, [1L])
+
+        then:
+        outcome.error == null
+        outcome.status?.is2xxSuccessful()
+        getBatch(client, outcome.batchId as String).status == 'RUNNING'
+        awaitBatch(client, outcome.batchId as String, 1)
+        fintServer.requestCount == 3
+    }
+
+    def 'batch status counts queued, sent, accepted and failed claims for a single submission'() {
+        given:
+        def finishPolling = new CountDownLatch(1)
+        fintServer.dispatcher = new Dispatcher() {
+            @Override
+            MockResponse dispatch(RecordedRequest request) {
+                if (request.method == 'POST') {
+                    return new MockResponse().setResponseCode(201).setHeader('Location', '/invoice/status/pending')
+                }
+                if (request.path == '/invoice/status/pending') {
+                    assert finishPolling.await(10, TimeUnit.SECONDS)
+                    return new MockResponse().setResponseCode(201).setHeader('Location', '/invoice/accepted')
+                }
+                return new MockResponse().setResponseCode(200)
+            }
+        }
+        def client = createWebTestClient(connectionProvider, true, 1, 2L)
+
+        when:
+        def outcome = invokeSendEndpoint(client, [1L, 2L, 2L, 99_999L])
+
+        then:
+        outcome.status.value() == 201
+        new PollingConditions(timeout: 5).eventually {
+            assert getBatch(client, outcome.batchId as String) == [
+                    status: 'RUNNING', total: 2, 'in progress': 1, completed: 0, failed: 0]
+        }
+
+        when: 'another submission overlaps with the active batch'
+        def overlap = invokeSendEndpoint(client, [1L, 2L])
+
+        then:
+        overlap.batchId != outcome.batchId
+        getBatch(client, overlap.batchId as String) == [
+                status: 'COMPLETED', total: 0, 'in progress': 0, completed: 0, failed: 0]
+
+        when:
+        finishPolling.countDown()
+
+        then:
+        new PollingConditions(timeout: 5).eventually {
+            assert getBatch(client, outcome.batchId as String) == [
+                    status: 'COMPLETED', total: 2, 'in progress': 0, completed: 1, failed: 1]
+        }
+        client.get().uri('/claim/send/{id}/status', UUID.randomUUID()).exchange().expectStatus().isNotFound()
+
+        cleanup:
+        finishPolling.countDown()
     }
 
     private Map invokeSendEndpoint(List<Long> orderNumbers, CountDownLatch ready, CountDownLatch start) {
@@ -169,17 +242,29 @@ class ClaimSendIntegrationSpec extends Specification {
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(orderNumbers)
                     .exchange()
-                    .expectBody(byte[].class)
-                    .returnResult()
-            return [status: result.status]
+                    .expectHeader().exists('batchid')
+                    .expectBody().isEmpty()
+            return [status: result.status, batchId: result.responseHeaders.getFirst('batchid')]
         } catch (Throwable error) {
-            // A response-body failure can surface as a client exception if the 201 headers were
-            // committed before the controller's Flux failed.
             return [error: error]
         }
     }
 
-    private WebTestClient createWebTestClient(ConnectionProvider provider) {
+    private static boolean awaitBatch(WebTestClient client, String batchId, int expectedCompleted) {
+        new PollingConditions(timeout: 15).eventually {
+            assert getBatch(client, batchId) == [status: 'COMPLETED', total: expectedCompleted,
+                                               'in progress': 0, completed: expectedCompleted, failed: 0]
+        }
+        return true
+    }
+
+    private static Map getBatch(WebTestClient client, String batchId) {
+        return client.get().uri('/claim/send/{id}/status', batchId)
+                .exchange().expectStatus().isOk().expectBody(Map).returnResult().responseBody
+    }
+
+    private WebTestClient createWebTestClient(ConnectionProvider provider, boolean realPolling = false,
+                                              int concurrency = 50, Long failingOrderNumber = null) {
         String baseUrl = fintServer.url("/").toString()
         def webClient = WebClient.builder()
                 .baseUrl(baseUrl)
@@ -194,14 +279,26 @@ class ClaimSendIntegrationSpec extends Specification {
         ClaimDatabaseService claimDatabaseService = Mock()
         InvoiceFactory invoiceFactory = Mock()
         ClaimRepository claimRepository = Mock()
-        ClaimRestStatusService claimRestStatusService = Mock()
+        ClaimRestStatusService claimRestStatusService = realPolling
+                ? new ClaimRestStatusService(restUtil, claimRepository) : Mock(ClaimRestStatusService)
         FintClient fintClient = Mock()
+        if (!realPolling) {
+            claimRestStatusService.processRequest(_ as Claim) >> { Claim claim ->
+                Mono.fromCallable {
+                    claim.claimStatus = ClaimStatus.ACCEPTED
+                    claim
+                }
+            }
+        }
 
         List<Claim> claims = (1L..(CLAIMS_PER_REQUEST * 2L)).collect { orderNumber ->
             new Claim(orderNumber: orderNumber, claimStatus: ClaimStatus.STORED)
         }
         claimDatabaseService.getUnsentClaims() >> claims
-        invoiceFactory.createInvoice(_ as Claim) >> new FakturagrunnlagResource()
+        invoiceFactory.createInvoice(_ as Claim) >> { Claim claim ->
+            if (claim.orderNumber == failingOrderNumber) throw new IllegalStateException('Invoice could not be created')
+            new FakturagrunnlagResource()
+        }
 
         def claimRestService = new ClaimRestService(
                 restUtil,
@@ -209,13 +306,14 @@ class ClaimSendIntegrationSpec extends Specification {
                 invoiceFactory,
                 claimRepository,
                 claimDatabaseService,
-                claimRestStatusService)
+                claimRestStatusService, concurrency, 20)
         ReflectionTestUtils.setField(claimRestService, "invoiceEndpoint", "/invoice")
         def controller = new ClaimController(
                 claimDatabaseService,
                 claimRestService,
                 Mock(ScheduleService),
-                claimRestStatusService)
+                claimRestStatusService,
+                new ClaimBatchService(claimDatabaseService, claimRestService, concurrency))
 
         return WebTestClient.bindToController(controller)
                 .configureClient()
