@@ -23,20 +23,20 @@ public class ScheduleService {
 //        claimRestService.updateClaimsOlderThanOneHour(ClaimStatus.SENT);
 //    }
 
-    @Scheduled(cron = "0 48 6-16 * * MON-FRI")
-    public void updateAcceptedClaims() {
-        updateClaims(ClaimStatus.ACCEPTED, Duration.ofDays(30));
-    }
-
-    @Scheduled(cron = "0 30 16 ? * MON-FRI")
-    public void updateIssuedClaims() {
-        updateClaims(ClaimStatus.ISSUED, Duration.ofDays(100));
-    }
-
-    @Scheduled(cron = "0 38 8,10,12,14 * * MON-FRI")
-    public void updateUpdateErrorClaims() {
-        updateClaims(ClaimStatus.UPDATE_ERROR, Duration.ofDays(30));
-    }
+//    @Scheduled(cron = "0 48 6-16 * * MON-FRI")
+//    public void updateAcceptedClaims() {
+//        updateClaims(ClaimStatus.ACCEPTED, Duration.ofDays(30));
+//    }
+//
+//    @Scheduled(cron = "0 30 16 ? * MON-FRI")
+//    public void updateIssuedClaims() {
+//        updateClaims(ClaimStatus.ISSUED, Duration.ofDays(100));
+//    }
+//
+//    @Scheduled(cron = "0 38 8,10,12,14 * * MON-FRI")
+//    public void updateUpdateErrorClaims() {
+//        updateClaims(ClaimStatus.UPDATE_ERROR, Duration.ofDays(30));
+//    }
 
     private void updateClaims(ClaimStatus claimStatus, Duration maxAge) {
         log.debug("Updating claims " + claimStatus);
