@@ -116,9 +116,9 @@ public class ClaimController {
 
     @GetMapping("/update/all")
     public void updateAll() {
-        scheduleService.updateAcceptedClaims();
-        scheduleService.updateIssuedClaims();
-        scheduleService.updateUpdateErrorClaims();
+//        scheduleService.updateAcceptedClaims();
+//        scheduleService.updateIssuedClaims();
+//        scheduleService.updateUpdateErrorClaims();
     }
 
     @PostMapping(("update/status"))
