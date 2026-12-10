@@ -45,6 +45,8 @@ public class Claim {
 
     private String customerName;
 
+    private String customerClass;
+
     private String createdByEmployeeNumber;
 
     private String createdByEmployeeName;

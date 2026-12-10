@@ -25,6 +25,7 @@ public class ClaimDto {
     private Long originalAmountDue;
     private String requestedNumberOfDaysToPaymentDeadline;
     private String customerName;
+    private String customerClass;
     private String createdByEmployeeName;
     private Organisation organisationUnit;
     private String principalCode;
@@ -46,6 +47,7 @@ public class ClaimDto {
         this.requestedNumberOfDaysToPaymentDeadline =
                 claim.getRequestedNumberOfDaysToPaymentDeadline();
         this.customerName = claim.getCustomerName();
+        this.customerClass = claim.getCustomerClass();
         this.createdByEmployeeName = claim.getCreatedByEmployeeName();
         this.organisationUnit = claim.getOrganisationUnit();
         this.principalCode = claim.getPrincipalCode();

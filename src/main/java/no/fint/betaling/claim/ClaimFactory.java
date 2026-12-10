@@ -37,6 +37,7 @@ public class ClaimFactory {
         claim.setRequestedNumberOfDaysToPaymentDeadline(order.getRequestedNumberOfDaysToPaymentDeadline());
         claim.setCustomerId(customer.getId());
         claim.setCustomerName(customer.getName());
+        claim.setCustomerClass(customer.getClazz());
         claim.setCreatedByEmployeeNumber(order.getCreatedBy().getEmployeeNumber());
         claim.setCreatedByEmployeeName(order.getCreatedBy().getName());
         claim.setOrganisationUnit(order.getOrganisationUnit());
