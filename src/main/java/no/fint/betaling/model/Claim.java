@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import lombok.Data;
 
+import javax.annotation.Nullable;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -45,6 +46,7 @@ public class Claim {
 
     private String customerName;
 
+    @Nullable
     private String customerClass;
 
     private String createdByEmployeeNumber;
