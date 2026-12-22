@@ -7,6 +7,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.core.Authentication;
@@ -53,7 +54,7 @@ public class SecurityConfiguration {
         return http.build();
     }
 
-    private Mono<AuthorizationDecision> hasRequiredOrgIdAndRole(Mono<Authentication> authentication, AuthorizationContext context) {
+    private Mono<AuthorizationResult> hasRequiredOrgIdAndRole(Mono<Authentication> authentication, AuthorizationContext context) {
         return authentication.map(auth -> {
             boolean hasOrgId = auth.getAuthorities().stream()
                     .anyMatch(a -> a.getAuthority().equals("ORGID_" + orgId));

@@ -1,4 +1,4 @@
-FROM gradle:8.5-jdk17 as builder
+FROM gradle:8.14.3-jdk17 as builder
 USER root
 COPY . .
 RUN gradle -x test --no-daemon build
